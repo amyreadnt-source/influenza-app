@@ -165,4 +165,4 @@ elif selected_index == 1:
     if st.session_state.saved_m_prob is not None:
         display_risk_results(st.session_state.saved_m_prob, st.session_state.saved_m_nlr)
     else:
-        st.info("💡 กรุณากรอกผลเลือดด้านบนให้เรียบร้อย แล้วกดปุ่มสีฟ้าเพื่อประมวลผลความเสี่ยง")
+        st.info("💡 กรุณากรอกผลเลือดด้านบนให้เรียบร้อย แล้วกดปุ่มเพื่อประมวลผลความเสี่ยง")
