@@ -27,7 +27,7 @@ options_list = [
     "🔌 ดึงข้อมูลอัตโนมัติจากฐานข้อมูลโรงพยาบาล (Live HOSxP Query)", 
     "📝 ป้อนผลเลือดและข้อมูลทางคลินิกเอง (Manual CBC Input)"
 ]
-app_mode = st.radio("เลือกช่องทางการคัดกรองโรค:", options=options_list, index=1, label_visibility="collapsed")
+app_mode = st.radio("เลือกช่องทางการคัดกรองโรค:", options=options_list, index=0, label_visibility="collapsed")
 selected_index = options_list.index(app_mode)
 
 def display_risk_results(probability, nlr_value):
@@ -43,7 +43,7 @@ def display_risk_results(probability, nlr_value):
 if selected_index == 0:
     st.write("### 🔌 ดึงข้อมูลอัตโนมัติจากฐานข้อมูลโรงพยาบาล (Live HOSxP Query)")
     
-    # 🛠️ [IT แก้จุดที่ 1] ใส่ IP / User / Password ของเครื่องฐานข้อมูล HOSxP
+    # 🛠️ [IT ใส่ IP / User / Password ของเครื่องฐานข้อมูล HOSxP ตรงนี้]
     db_config = {
         "host": "127.0.0.1",
         "port": 3306,
@@ -53,25 +53,11 @@ if selected_index == 0:
         "connect_timeout": 5
     }
 
-        LAB_CODE_MAP = {
-        'HCT': ['4'],
-        'WBC': ['5'],
-        'RBC': ['6'],
-        'PLT': ['11'],
-        'MCV': ['7'],
-        'MCH': ['8'],
-        'MCHC': ['9'],
-        'NEU': ['19'],
-        'EO': ['21'],
-        'LYM': ['22'],
-        'BASO': ['23'],
-        'MONO': ['24']
-    }
-
+    # รหัส lab_items_code จริงของ รพ.วาปีปทุม
     LAB_CODE_MAP = {
-        'HCT': ['4', '104'], 'WBC': ['1', '101'], 'RBC': ['2', '102'], 'PLT': ['11', '111'],
-        'MCV': ['5', '105'], 'MCH': ['6', '106'], 'MCHC': ['7', '107'], 'NEU': ['13', '113'],
-        'EO': ['15', '115'], 'LYM': ['14', '114'], 'BASO': ['17', '117'], 'MONO': ['16', '116']
+        'HCT': ['4'], 'WBC': ['5'], 'RBC': ['6'], 'PLT': ['11'],
+        'MCV': ['7'], 'MCH': ['8'], 'MCHC': ['9'], 'NEU': ['19'],
+        'EO': ['21'], 'LYM': ['22'], 'BASO': ['23'], 'MONO': ['24']
     }
 
     col_live1, col_live2 = st.columns([1, 1.5])
@@ -103,9 +89,6 @@ if selected_index == 0:
                     
                     cursor.execute("SELECT lab_items_code, lab_order_result FROM lab_order WHERE lab_order_number = %s", (order_num,))
                     raw_labs = cursor.fetchall()
-                    
-                    with st.expander("🛠️ ดูรหัสแล็บดิบที่ดึงได้จาก HOSxP (สำหรับ IT เช็คเทียบ)"):
-                        st.write(raw_labs)
 
                     for r in raw_labs:
                         try:
@@ -125,9 +108,9 @@ if selected_index == 0:
                             if opd_row['age_y'] is not None: v_age = int(opd_row['age_y'])
                     
                     if found_data:
-                        st.success("✅ จับคู่ค่าเลือดสำเร็จ!")
+                        st.success("✅ ดึงค่าเลือดและสัญญาณชีพสำเร็จ!")
                     else:
-                        st.warning("⚠️ พบใบสั่งแล็บ แต่รหัส lab_items_code ไม่ตรงกับ LAB_CODE_MAP")
+                        st.warning("⚠️ พบใบสั่งแล็บ แต่ไม่มีรายการตรวจ CBC ในใบสั่งนี้")
                 else:
                     st.warning(f"⚠️ ไม่พบประวัติในตาราง lab_head สำหรับ HN `{live_hn}`")
             except Exception as e:
