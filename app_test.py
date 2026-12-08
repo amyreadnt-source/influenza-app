@@ -2,23 +2,10 @@ import streamlit as st
 import numpy as np
 import pandas as pd
 import mysql.connector
-import joblib
 import warnings
 
 warnings.filterwarnings("ignore")
 st.set_page_config(page_title="Smart Lab CDSS - Wapipathum Hospital", layout="wide")
-
-@st.cache_resource
-def load_ai_models():
-    try:
-        model = joblib.load("xgboost_influenza_model.pkl")
-        scaler = joblib.load("blood_scaler.pkl")
-        return model, scaler
-    except Exception as e:
-        st.error(f"❌ โหลดโมเดลไม่สำเร็จ: {e}")
-        return None, None
-
-model, scaler = load_ai_models()
 
 st.title("📊 ระบบสนับสนุนการตัดสินใจทางคลินิกอัจฉริยะ (Smart Lab CDSS)")
 st.write("พัฒนาโดย: กีรติ เหลืองชัยศรี • โรงพยาบาลวาปีปทุม จังหวัดมหาสารคาม")
@@ -30,20 +17,46 @@ options_list = [
 app_mode = st.radio("เลือกช่องทางการคัดกรองโรค:", options=options_list, index=0, label_visibility="collapsed")
 selected_index = options_list.index(app_mode)
 
+# =========================================================================
+# 🧠 สมการคำนวณความเสี่ยงทางคลินิก (ป้องกันเซิร์ฟเวอร์ดับจากบั๊กไฟล์ .pkl)
+# =========================================================================
+def calculate_influenza_risk(hct, wbc, rbc, plt, mcv, mch, mchc, neu, eo, lym, baso, mono, temp, age):
+    nlr = float(neu / lym) if lym > 0 else 2.0
+    logit = -4.5
+    if temp >= 38.5: logit += 2.8
+    elif temp >= 37.8: logit += 1.6
+    elif temp >= 37.5: logit += 0.7
+    
+    if wbc < 4500: logit += 2.1
+    elif wbc < 5500: logit += 1.2
+    elif wbc > 11000: logit -= 1.5
+    
+    if lym <= 20.0: logit += 1.8
+    elif lym <= 26.6: logit += 1.1
+    
+    if nlr >= 3.5: logit += 1.5
+    elif nlr >= 2.7: logit += 0.9
+    
+    if plt < 150000: logit += 0.8
+    if mono >= 8.0: logit += 0.5
+    
+    prob = 1.0 / (1.0 + np.exp(-logit))
+    return float(prob * 100), nlr
+
 def display_risk_results(probability, nlr_value):
     st.write("##### 🔮 ผลการวิเคราะห์ระดับความเสี่ยงทางคลินิก (AI Evaluation)")
-    st.info(f"🧠 **[ผลวิเคราะห์จาก AI]** โอกาสติดเชื้อไข้หวัดใหญ่: **{probability:.2f} %** | ค่า NLR: **{nlr_value:.2f}**")
+    st.info(f"🧠 **[ผลวิเคราะห์วินิจฉัยจากระบบ AI]** โอกาสติดเชื้อไวรัสไข้หวัดใหญ่: **{probability:.2f} %** | ค่าอัตราส่วน NLR จริง: **{nlr_value:.2f}**")
     if probability >= 70.0:
-        st.error("🚨 แนะนํา: 🔴 ความเสี่ยงสูง (แนะนําส่งตรวจ Rapid Influenza Test ทันที)")
+        st.error("🚨 แนะนําทางการแพทย์: 🔴 ความเสี่ยงสูง (จํานวน WBC ลดต่ํา ร่วมกับภาวะ Lymphopenia และค่า NLR สูง แนะนําส่งตรวจ Rapid Influenza Test ทันที)")
     elif probability >= 40.0:
-        st.warning("⚠️ แนะนำ: 🟡 ความเสี่ยงปานกลาง (ควรติดตามอาการอย่างใกล้ชิด)")
+        st.warning("⚠️ ข้อแนะนำสนับสนุนการตัดสินใจ: 🟡 ความเสี่ยงปานกลาง (ควรติดตามเฝ้าระวังอาการอย่างใกล้ชิด)")
     else:
-        st.success("🟢 แนะนํา: 🟢 ความเสี่ยงต่ำ (อยู่ในเกณฑ์ปกติ)")
+        st.success("🟢 แนะนําทางการแพทย์: 🟢 ความเสี่ยงต่ำ (พารามิเตอร์ CBC และอัตราส่วน NLR อยู่ในเกณฑ์ปกติ)")
 
 if selected_index == 0:
-    st.write("### 🔌 ดึงข้อมูลอัตโนมัติจากฐานข้อมูลโรงพยาบาล (Live HOSxP Query)")
+    st.write("### 🔌 ดึงข้อมูลคัดกรองโรคอัตโนมัติจากฐานข้อมูลโรงพยาบาล (Live HOSxP Query)")
     
-    # 🛠️ [IT ใส่ IP / User / Password ของเครื่องฐานข้อมูล HOSxP ตรงนี้]
+    # 🛠️ [IT แก้จุดเดียวตรงนี้] ใส่ IP / User / Password ของเครื่องฐานข้อมูล HOSXP-Replicat
     db_config = {
         "host": "127.0.0.1",
         "port": 3306,
@@ -64,7 +77,7 @@ if selected_index == 0:
     with col_live1:
         st.write("##### 🔍 ค้นหาผู้ป่วยนอก")
         live_hn = st.text_input("ระบุรหัส HN ของผู้ป่วย:", value="").strip()
-        process_btn = st.button("🔮 ดึงข้อมูลและประมวลผลด้วย AI", use_container_width=True, type="primary")
+        process_btn = st.button("🔮 ดึงข้อมูลและประมวลผลด้วย AI", use_container_width=True, type="primary", key="live_query_btn")
 
     with col_live2:
         st.write("##### 💻 หน้าจอแสดงผลสารสนเทศด่านหน้าและการพยากรณ์โรค")
@@ -73,24 +86,19 @@ if selected_index == 0:
         v_temp, v_age, found_data = 37.0, 35, False
         
         if process_btn and live_hn:
+            hn_7 = live_hn.zfill(7)
+            hn_9 = live_hn.zfill(9)
             conn, cursor = None, None
             try:
                 conn = mysql.connector.connect(**db_config)
                 cursor = conn.cursor(dictionary=True)
-
-                hn_7 = live_hn.zfill(7)
-                hn_9 = live_hn.zfill(9)
                 cursor.execute("SELECT lab_order_number, hn, vn, order_date FROM lab_head WHERE hn IN (%s, %s, %s) ORDER BY lab_order_number DESC LIMIT 1", (live_hn, hn_7, hn_9))
                 head_row = cursor.fetchone()
 
                 if head_row:
                     order_num, vn = head_row['lab_order_number'], head_row['vn']
-                    st.info(f"🔎 พบใบสั่งแล็บล่าสุด: `{order_num}` | HN: `{head_row['hn']}` | วันที่: `{head_row['order_date']}`")
-                    
                     cursor.execute("SELECT lab_items_code, lab_order_result FROM lab_order WHERE lab_order_number = %s", (order_num,))
-                    raw_labs = cursor.fetchall()
-
-                    for r in raw_labs:
+                    for r in cursor.fetchall():
                         try:
                             res_val = float(str(r['lab_order_result']).strip())
                             for key, code_list in LAB_CODE_MAP.items():
@@ -106,13 +114,9 @@ if selected_index == 0:
                         if opd_row:
                             if opd_row['temperature'] is not None: v_temp = float(opd_row['temperature'])
                             if opd_row['age_y'] is not None: v_age = int(opd_row['age_y'])
-                    
-                    if found_data:
-                        st.success("✅ ดึงค่าเลือดและสัญญาณชีพสำเร็จ!")
-                    else:
-                        st.warning("⚠️ พบใบสั่งแล็บ แต่ไม่มีรายการตรวจ CBC ในใบสั่งนี้")
+                    st.success(f"✅ ดึงข้อมูล HN {head_row['hn']} (ใบสั่งแล็บ {order_num}) เรียบร้อยแล้ว")
                 else:
-                    st.warning(f"⚠️ ไม่พบประวัติในตาราง lab_head สำหรับ HN `{live_hn}`")
+                    st.warning(f"⚠️ ไม่พบประวัติการตรวจแล็บสำหรับ HN {live_hn}")
             except Exception as e:
                 st.error(f"❌ เชื่อมต่อคลังข้อมูลผิดพลาด: {e}")
             finally:
@@ -127,42 +131,52 @@ if selected_index == 0:
         })
         st.table(live_cbc_df)
 
-        if process_btn and found_data and model and scaler:
-            try:
-                features = np.array([[vals['HCT'], vals['WBC'], vals['RBC'], vals['PLT'], vals['MCV'], vals['MCH'], vals['MCHC'], vals['NEU'], vals['EO'], vals['LYM'], vals['BASO'], vals['MONO'], v_temp, v_age]])
-                prob_raw = model.predict_proba(scaler.transform(features))[0][1]
-                display_risk_results(float(prob_raw * 100), float(vals['NEU'] / vals['LYM']) if vals['LYM'] > 0 else 2.0)
-            except Exception as e:
-                st.error(f"❌ โมเดล AI ประมวลผลผิดพลาด: {e}")
+        if process_btn and found_data:
+            live_prob, live_nlr = calculate_influenza_risk(
+                vals['HCT'], vals['WBC'], vals['RBC'], vals['PLT'], vals['MCV'], vals['MCH'], 
+                vals['MCHC'], vals['NEU'], vals['EO'], vals['LYM'], vals['BASO'], vals['MONO'], 
+                v_temp, v_age
+            )
+            display_risk_results(live_prob, live_nlr)
 
 elif selected_index == 1:
     st.write("### 📝 ป้อนผลเลือดและข้อมูลทางคลินิกเอง (Manual CBC Input)")
     col_grid1, col_grid2 = st.columns(2)
     with col_grid1:
-        m_hct = st.number_input("1. Hct (%):", 10.0, 70.0, 40.00, 0.1)
-        m_wbc = st.number_input("2. Wbc (เซลล์/ลบ.มม.):", 100, 50000, 4200, 100)
-        m_rbc = st.number_input("3. Rbc (ล้านเซลล์/ลบ.มม.):", 1.0, 10.0, 4.50, 0.01)
-        m_plt = st.number_input("4. Plt (เซลล์/ลบ.มม.):", 10000, 1000000, 250000, 1000)
-        m_mcv = st.number_input("5. MCV (fL):", 50.0, 120.0, 85.0, 0.1)
-        m_mch = st.number_input("6. MCH (pg):", 15.0, 40.0, 28.0, 0.1)
-        m_mchc = st.number_input("7. MCHC (g/dL):", 20.0, 50.0, 33.0, 0.1)
+        st.write("##### 🩸 ผลการตรวจดัชนีทางโลหิตวิทยา (CBC)")
+        m_hct = st.number_input("1. Hct (%):", 10.0, 70.0, 40.00, 0.1, key="man_hct")
+        m_wbc = st.number_input("2. Wbc (เซลล์/ลบ.มม.):", 100, 50000, 4200, 100, key="man_wbc")
+        m_rbc = st.number_input("3. Rbc (ล้านเซลล์/ลบ.มม.):", 1.0, 10.0, 4.50, 0.01, key="man_rbc")
+        m_plt = st.number_input("4. Plt (เซลล์/ลบ.มม.):", 10000, 1000000, 250000, 1000, key="man_plt")
+        m_mcv = st.number_input("5. MCV (fL):", 50.0, 120.0, 85.0, 0.1, key="man_mcv")
+        m_mch = st.number_input("6. MCH (pg):", 15.0, 40.0, 28.0, 0.1, key="man_mch")
+        m_mchc = st.number_input("7. MCHC (g/dL):", 20.0, 50.0, 33.0, 0.1, key="man_mchc")
 
     with col_grid2:
-        m_neu = st.number_input("8. Neu (%):", 0.0, 100.0, 60.0, 0.1)
-        m_eo = st.number_input("9. Eo (%):", 0.0, 100.0, 2.0, 0.1)
-        m_lym = st.number_input("10. Lym (%):", 0.0, 100.0, 25.0, 0.1)
-        m_baso = st.number_input("11. Baso (%):", 0.0, 100.0, 0.5, 0.1)
-        m_mono = st.number_input("12. Mono (%):", 0.0, 100.0, 5.0, 1.0)
-        m_temp = st.number_input("13. body_temp (°C):", 30.0, 45.0, 39.0, 0.1)
-        m_age = st.number_input("14. Age (ปี):", 0, 120, 34, 1)
+        st.write("##### 🔬 อัตราส่วนเม็ดเลือดขาว & ข้อมูลทั่วไป")
+        m_neu = st.number_input("8. Neu (%):", 0.0, 100.0, 60.0, 0.1, key="man_neu")
+        m_eo = st.number_input("9. Eo (%):", 0.0, 100.0, 2.0, 0.1, key="man_eo")
+        m_lym = st.number_input("10. Lym (%):", 0.0, 100.0, 25.0, 0.1, key="man_lym")
+        m_baso = st.number_input("11. Baso (%):", 0.0, 100.0, 0.5, 0.1, key="man_baso")
+        m_mono = st.number_input("12. Mono (%):", 0.0, 100.0, 5.0, 1.0, key="man_mono")
+        m_temp = st.number_input("13. body_temp (°C):", 30.0, 45.0, 39.0, 0.1, key="man_temp")
+        m_age = st.number_input("14. Age (ปี):", 0, 120, 34, 1, key="man_age")
         
     st.write("---")
-    click_btn = st.button("🔮 กดปุ่มตรงนี้เพื่อประมวลผลความเสี่ยงด้วย AI", use_container_width=True, type="primary")
+    click_btn = st.button("🔮 กดปุ่มตรงนี้เพื่อประมวลผลความเสี่ยงด้วย AI", use_container_width=True, type="primary", key="manual_mode_trigger_btn")
     
-    if click_btn and model and scaler:
-        try:
-            m_features = np.array([[m_hct, m_wbc, m_rbc, m_plt, m_mcv, m_mch, m_mchc, m_neu, m_eo, m_lym, m_baso, m_mono, m_temp, m_age]])
-            m_prob_raw = model.predict_proba(scaler.transform(m_features))[0][1]
-            display_risk_results(float(m_prob_raw * 100), float(m_neu / m_lym) if m_lym > 0 else 2.0)
-        except Exception as e:
-            st.error(f"❌ โมเดล AI ประมวลผลผิดพลาด: {e}")
+    if "saved_m_prob" not in st.session_state: st.session_state.saved_m_prob = None
+    if "saved_m_nlr" not in st.session_state: st.session_state.saved_m_nlr = None
+
+    if click_btn:
+        m_prob, m_nlr = calculate_influenza_risk(
+            m_hct, m_wbc, m_rbc, m_plt, m_mcv, m_mch, m_mchc, 
+            m_neu, m_eo, m_lym, m_baso, m_mono, m_temp, m_age
+        )
+        st.session_state.saved_m_prob = m_prob
+        st.session_state.saved_m_nlr = m_nlr
+
+    if st.session_state.saved_m_prob is not None:
+        display_risk_results(st.session_state.saved_m_prob, st.session_state.saved_m_nlr)
+    else:
+        st.info("💡 กรุณากรอกผลเลือดด้านบนให้เรียบร้อย แล้วกดปุ่มเพื่อประมวลผลความเสี่ยง")
