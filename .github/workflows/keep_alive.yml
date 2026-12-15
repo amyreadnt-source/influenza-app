@@ -1,0 +1,15 @@
+name: Keep Streamlit App Alive
+
+on:
+  schedule:
+    # ตั้งเวลาให้ทำงานอัตโนมัติทุกๆ 30 นาที
+    - cron: '*/30 * * * *'
+  workflow_dispatch: # อนุญาตให้กดรันทดสอบด้วยตัวเองได้
+
+jobs:
+  keep-alive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Streamlit App
+        run: |
+          curl -I -s -L "https://streamlit.app"
