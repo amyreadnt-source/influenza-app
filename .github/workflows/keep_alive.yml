@@ -6,11 +6,11 @@ on:
   workflow_dispatch:
 
 jobs:
-  keep-alive:
+  keep_alive:
     runs-on: ubuntu-latest
     steps:
       - name: Ping All Streamlit Apps
         run: |
-          curl -I -s -L "https://streamlit.app"
-          curl -I -s -L "https://streamlit.app"
-          curl -I -s -L "https://streamlit.app"
+          curl -I -s -L "https://influenza-app-b7uy6s9dvsazxxwpsuq7ez.streamlit.app/"
+          curl -I -s -L "https://influenza-app-jqzfpbcknzg7iy7ji3ezt6.streamlit.app/"
+          curl -I -s -L "https://influenza-app-h9ubemigk5ksou6gluccyq.streamlit.app/"
