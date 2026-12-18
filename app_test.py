@@ -1,7 +1,7 @@
 import streamlit as st
 import numpy as np
 import pandas as pd
-import mysql.connector
+import pymysql
 import warnings
 
 warnings.filterwarnings("ignore")
@@ -56,14 +56,16 @@ def display_risk_results(probability, nlr_value):
 if selected_index == 0:
     st.write("### 🔌 ดึงข้อมูลคัดกรองโรคอัตโนมัติจากฐานข้อมูลโรงพยาบาล (Live HOSxP Query)")
     
-    # 🛠️ [IT แก้จุดเดียวตรงนี้] ใส่ IP / User / Password ของเครื่องฐานข้อมูล HOSXP-Replicat
+    # 🛠️ [IT แก้จุดเดียวตรงนี้] ใส่ IP / User / Password ของเครื่องฐานข้อมูล HOSXP-Replicat (MariaDB)
     db_config = {
         "host": "127.0.0.1",
         "port": 3306,
         "user": "hosxp_user",
         "password": "hosxp_password",
         "database": "hosxp",
-        "connect_timeout": 5
+        "connect_timeout": 5,
+        "charset": "utf8",
+        "cursorclass": pymysql.cursors.DictCursor
     }
 
     # รหัส lab_items_code จริงของ รพ.วาปีปทุม
@@ -90,8 +92,8 @@ if selected_index == 0:
             hn_9 = live_hn.zfill(9)
             conn, cursor = None, None
             try:
-                conn = mysql.connector.connect(**db_config)
-                cursor = conn.cursor(dictionary=True)
+                conn = pymysql.connect(**db_config)
+                cursor = conn.cursor()
                 cursor.execute("SELECT lab_order_number, hn, vn, order_date FROM lab_head WHERE hn IN (%s, %s, %s) ORDER BY lab_order_number DESC LIMIT 1", (live_hn, hn_7, hn_9))
                 head_row = cursor.fetchone()
 
@@ -121,7 +123,7 @@ if selected_index == 0:
                 st.error(f"❌ เชื่อมต่อคลังข้อมูลผิดพลาด: {e}")
             finally:
                 if cursor: cursor.close()
-                if conn and conn.is_connected(): conn.close()
+                if conn and conn.open: conn.close()
 
         st.write(f"**รหัสผู้ป่วยนอก:** `{live_hn}` | **อายุ:** {v_age} ปี | **อุณหภูมิแรกรับ:** {v_temp} °C")
         live_cbc_df = pd.DataFrame({
