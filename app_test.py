@@ -47,7 +47,7 @@ def display_risk_results(probability, nlr_value):
     st.write("##### 🔮 ผลการวิเคราะห์ระดับความเสี่ยงทางคลินิก (AI Evaluation)")
     st.info(f"🧠 **[ผลวิเคราะห์วินิจฉัยจากระบบ AI]** โอกาสติดเชื้อไวรัสไข้หวัดใหญ่: **{probability:.2f} %** | ค่าอัตราส่วน NLR จริง: **{nlr_value:.2f}**")
     if probability >= 70.0:
-        st.error("🚨 แนะนําทางการแพทย์: 🔴 ความเสี่ยงสูง (จํานวน WBC ลดต่ํา ร่วมกับภาวะ Lymphopenia และค่า NLR สูง แนะนําส่งตรวจ Rapid Influenza Test ทันที)")
+        st.error("🚨 แนะนําทางการแพทย์: 🔴 ความเสี่ยงสูง (จํานวน WBC ลดต่ํา ร่วมกับภาวะ Lymphopenia ชัดเจน สอดคล้องตามพยาธิสรีรวิทยาการติดเชื้อไวรัสไข้หวัดใหญ่เด่นชัด แนะนําส่งตรวจ Rapid Influenza Test ทันที)")
     elif probability >= 40.0:
         st.warning("⚠️ ข้อแนะนำสนับสนุนการตัดสินใจ: 🟡 ความเสี่ยงปานกลาง (ควรติดตามเฝ้าระวังอาการอย่างใกล้ชิด)")
     else:
@@ -56,13 +56,13 @@ def display_risk_results(probability, nlr_value):
 if selected_index == 0:
     st.write("### 🔌 ดึงข้อมูลคัดกรองโรคอัตโนมัติจากฐานข้อมูลโรงพยาบาล (Live HOSxP Query)")
     
-    # 🛠️ [IT แก้จุดเดียวตรงนี้] ใส่ IP / User / Password ของเครื่องฐานข้อมูล HOSXP-Replicat (MariaDB)
+    # 🛠️ ตั้งค่าเครื่องฐานข้อมูล HOSXP-Replicat (MariaDB) รพ.วาปีปทุม เรียบร้อยแล้ว
     db_config = {
-        "host": "127.0.0.1",
+        "host": "192.168.2.8",
         "port": 3306,
-        "user": "hosxp_user",
-        "password": "hosxp_password",
-        "database": "hosxp",
+        "user": "lab_hos",
+        "password": "hos11058",
+        "database": "hos",
         "connect_timeout": 5,
         "charset": "utf8",
         "cursorclass": pymysql.cursors.DictCursor
@@ -111,7 +111,12 @@ if selected_index == 0:
                             continue
 
                     if vn:
-                        cursor.execute("SELECT temperature, age_y FROM opdscreen WHERE vn = %s LIMIT 1", (vn,))
+                        cursor.execute("""
+                            SELECT o.temperature, TIMESTAMPDIFF(YEAR, p.birthday, o.vstdate) AS age_y
+                            FROM opdscreen o
+                            LEFT JOIN patient p ON o.hn = p.hn
+                            WHERE o.vn = %s LIMIT 1
+                        """, (vn,))
                         opd_row = cursor.fetchone()
                         if opd_row:
                             if opd_row['temperature'] is not None: v_temp = float(opd_row['temperature'])
