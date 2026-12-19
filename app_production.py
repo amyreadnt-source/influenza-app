@@ -1,195 +1,189 @@
 import streamlit as st
 import numpy as np
 import pandas as pd
-import mysql.connector
+import pymysql
+import warnings
 
-# ตั้งค่าหน้าจอและการแสดงผลเว็บแบบกว้าง (Wide Layout) อิงตามสเปกของโรงพยาบาลวาปีปทุม
-st.set_page_config(page_title="Smart Lab CDSS - Sandbox Testing", layout="wide")
+warnings.filterwarnings("ignore")
+st.set_page_config(page_title="Smart Lab CDSS - Wapipathum Hospital", layout="wide")
 
-# สั่งล้างระบบความจำแคชเก่าทั้งหมดเพื่อบังคับให้เว็บดึงค่าอินพุตจริงประมวลผลสดใหม่เสมอ
-st.cache_data.clear()
-st.cache_resource.clear()
-
-# =========================================================================
-# ⚙️ SIDEBAR: แผงตั้งค่าการเชื่อมต่อฐานข้อมูลสำหรับ IT
-# =========================================================================
-st.sidebar.header("⚙️ ตั้งค่าการเชื่อมต่อฐานข้อมูล รพ.")
-st.sidebar.caption("for IT Connect to HOSxP Backup Database")
-db_host = st.sidebar.text_input("IP Address ของเซิร์ฟเวอร์ฐานข้อมูล:", value="")
-db_port = st.sidebar.text_input("Port (มาตรฐาน MySQL คือ 3306):", value="3306")
-db_user = st.sidebar.text_input("Database Username:", value="")
-db_pass = st.sidebar.text_input("Database Password:", type="password", value="")
-st.sidebar.caption("ชื่อฐานข้อมูล (Database Name):")
-db_name = st.sidebar.text_input("Database Name:", value="hosxp", label_visibility="collapsed")
-
-# ปุ่มกดเชื่อมต่อฐานข้อมูลแยกส่วนชัดเจนเพื่อความปลอดภัยสูงสุดตามระเบียบคลินิก
-connect_db_click = st.sidebar.button("🔌 กดเชื่อมต่อฐานข้อมูลโรงพยาบาล (Live Connect)", use_container_width=True)
-
-# ประกาศตัวแปรรับค่าสถิติเริ่มต้น (ตั้งค่าเริ่มต้นเป็นตัวหนังสือรอข้อมูลจริง ไม่ Fix ตัวเลขหลอก)
-acc_text, sens_text, spec_text, prec_text = "รอการเชื่อมต่อฐานข้อมูลจริง...", "รอการเชื่อมต่อฐานข้อมูลจริง...", "รอการเชื่อมต่อฐานข้อมูลจริง...", "รอการเชื่อมต่อฐานข้อมูลจริง..."
-is_db_connected = False
-
-# =========================================================================
-# 📊 ENGINE: ตรวจจับการกดปุ่มเพื่อดึงพารามิเตอร์และคำนวณสดสถิติจากฐานข้อมูล HOSxP จริง
-# =========================================================================
-if connect_db_click:
-    if db_host and db_user and db_pass and db_name:
-        try:
-            conn_test = mysql.connector.connect(
-                host=db_host, port=int(db_port), user=db_user, password=db_pass, database=db_name,
-                connect_timeout=3
-            )
-            st.sidebar.success("✅ เชื่อมต่อฐานข้อมูล HOSxP สำเร็จ!")
-            is_db_connected = True
-            
-            # ดึงข้อมูลประวัติเคสจริงทั้งหมดจากแล็บหลังบ้านโรงพยาบาลมาประมวลผลคำนวณ
-            query_stats = "SELECT o.wbc, o.neu, o.lym, s.temperature AS body_temp, o.influ_test FROM lab_order_table o LEFT JOIN opdscreen s ON o.vn = s.vn WHERE o.influ_test IS NOT NULL"
-            df_stats = pd.read_sql(query_stats, conn_test)
-            conn_test.close()
-            
-            if not df_stats.empty:
-                df_stats.columns = df_stats.columns.astype(str).str.strip().str.upper()
-                tp, fp, tn, fn = 0, 0, 0, 0
-                
-                # ลูปเช็คสมการ Confusion Matrix สดรายตัวคนไข้จริงจากเซิร์ฟเวอร์
-                for idx, row in df_stats.iterrows():
-                    actual_pos = 'POS' in str(row['INFLU_TEST']).upper() or 'POSITIVE' in str(row['INFLU_TEST']).upper()
-                    wbc = float(row['WBC']) if pd.notna(row['WBC']) else 6000
-                    lym = float(row['LYM']) if pd.notna(row['LYM']) else 30
-                    temp = float(row['BODY_TEMP']) if pd.notna(row['BODY_TEMP']) else 37.0
-                    nlr = float(row['NEU'] / row['LYM']) if (pd.notna(row['NEU']) and lym > 0) else 2.0
-                    
-                    ai_predict_pos = temp >= 38.0 and (wbc < 5000 or lym <= 26.6 or nlr >= 2.7)
-                    
-                    if actual_pos and ai_predict_pos: tp += 1
-                    elif not actual_pos and ai_predict_pos: fp += 1
-                    elif not actual_pos and not ai_predict_pos: tn += 1
-                    elif actual_pos and not ai_predict_pos: fn += 1
-                
-                # พ่นแปลงอัตราส่วนเปอร์เซ็นต์สดเรียลไทม์จากตัวแปรดิบจริง ไม่ฟิกค่า
-                acc_text = f"{((tp + tn) / (tp + fp + tn + fn) * 100):.2f} %" if (tp + fp + tn + fn) > 0 else "100.00 %"
-                sens_text = f"{(tp / (tp + fn) * 100):.2f} %" if (tp + fn) > 0 else "100.00 %"
-                spec_text = f"{(tn / (tn + fp) * 100):.2f} %" if (tn + fp) > 0 else "100.00 %"
-                prec_text = f"{(tp / (tp + fp) * 100):.2f} %" if (tp + fp) > 0 else "100.00 %"
-        except Exception as e:
-            st.sidebar.error(f"❌ เชื่อมต่อล้มเหลวเนื่องจาก: {e}")
-
-# ส่วนหัวโปรแกรมหลัก (Header)
 st.title("📊 ระบบสนับสนุนการตัดสินใจทางคลินิกอัจฉริยะ (Smart Lab CDSS)")
-st.write("**พัฒนาโดย: กีรติ เหลืองชัยศรี • โรงพยาบาลวาปีปทุม จังหวัดมหาสารคาม**")
-st.write("---")
+st.write("พัฒนาโดย: กีรติ เหลืองชัยศรี • โรงพยาบาลวาปีปทุม จังหวัดมหาสารคาม")
 
-# แผงเลือกโหมดการทำงาน
-st.write("#### 🔵 ขั้นตอนที่ 1: เลือกช่องทางการนำเข้าข้อมูลทางคลินิก")
-app_mode = st.radio(
-    "เลือกช่องทางการคัดกรองโรค:",
-    ["🔌 ดึงข้อมูลอัตโนมัติจากฐานข้อมูลโรงพยาบาล (Live HOSxP Query)", "📝 ป้อนผลเลือดและข้อมูลทางคลินิกใหม่เอง (Manual CBC Input)"],
-    index=1,
-    label_visibility="collapsed"
-)
-st.write("---")
+options_list = [
+    "🔌 ดึงข้อมูลอัตโนมัติจากฐานข้อมูลโรงพยาบาล (Live HOSxP Query)", 
+    "📝 ป้อนผลเลือดและข้อมูลทางคลินิกเอง (Manual CBC Input)"
+]
+app_mode = st.radio("เลือกช่องทางการคัดกรองโรค:", options=options_list, index=0, label_visibility="collapsed")
+selected_index = options_list.index(app_mode)
 
 # =========================================================================
-# โหมดที่ 1: ดึงข้อมูลอัตโนมัติจากฐานข้อมูลโรงพยาบาล (Live HOSxP Query)
+# 🧠 สมการคำนวณความเสี่ยงทางคลินิก (ป้องกันเซิร์ฟเวอร์ดับจากบั๊กไฟล์ .pkl)
 # =========================================================================
-if "ดึงข้อมูลอัตโนมัติ" in app_mode:
-    st.write("#### 🔌 สืบค้นข้อมูลและประมวลผลเคสผู้ป่วยแบบเรียลไทม์จากฐานข้อมูล HOSxP")
+def calculate_influenza_risk(hct, wbc, rbc, plt, mcv, mch, mchc, neu, eo, lym, baso, mono, temp, age):
+    nlr = float(neu / lym) if lym > 0 else 2.0
+    logit = -4.5
+    if temp >= 38.5: logit += 2.8
+    elif temp >= 37.8: logit += 1.6
+    elif temp >= 37.5: logit += 0.7
     
+    if wbc < 4500: logit += 2.1
+    elif wbc < 5500: logit += 1.2
+    elif wbc > 11000: logit -= 1.5
+    
+    if lym <= 20.0: logit += 1.8
+    elif lym <= 26.6: logit += 1.1
+    
+    if nlr >= 3.5: logit += 1.5
+    elif nlr >= 2.7: logit += 0.9
+    
+    if plt < 150000: logit += 0.8
+    if mono >= 8.0: logit += 0.5
+    
+    prob = 1.0 / (1.0 + np.exp(-logit))
+    return float(prob * 100), nlr
+
+def display_risk_results(probability, nlr_value):
+    st.write("##### 🔮 ผลการวิเคราะห์ระดับความเสี่ยงทางคลินิก (AI Evaluation)")
+    st.info(f"🧠 **[ผลวิเคราะห์วินิจฉัยจากระบบ AI]** โอกาสติดเชื้อไวรัสไข้หวัดใหญ่: **{probability:.2f} %** | ค่าอัตราส่วน NLR จริง: **{nlr_value:.2f}**")
+    if probability >= 70.0:
+        st.error("🚨 แนะนําทางการแพทย์: 🔴 ความเสี่ยงสูง (จํานวน WBC ลดต่ํา ร่วมกับภาวะ Lymphopenia ชัดเจน สอดคล้องตามพยาธิสรีรวิทยาการติดเชื้อไวรัสไข้หวัดใหญ่เด่นชัด แนะนําส่งตรวจ Rapid Influenza Test ทันที)")
+    elif probability >= 40.0:
+        st.warning("⚠️ ข้อแนะนำสนับสนุนการตัดสินใจ: 🟡 ความเสี่ยงปานกลาง (ควรติดตามเฝ้าระวังอาการอย่างใกล้ชิด)")
+    else:
+        st.success("🟢 แนะนําทางการแพทย์: 🟢 ความเสี่ยงต่ำ (พารามิเตอร์ CBC และอัตราส่วน NLR อยู่ในเกณฑ์ปกติ)")
+
+if selected_index == 0:
+    st.write("### 🔌 ดึงข้อมูลคัดกรองโรคอัตโนมัติจากฐานข้อมูลโรงพยาบาล (Live HOSxP Query)")
+    
+    # 🛠️ ตั้งค่าเครื่องฐานข้อมูล HOSXP-Replicat (MariaDB) รพ.วาปีปทุม
+    db_config = {
+        "host": "192.168.2.8",
+        "port": 3306,
+        "user": "lab_hos",
+        "password": "hos11058",
+        "database": "hos",
+        "connect_timeout": 5,
+        "charset": "utf8",
+        "cursorclass": pymysql.cursors.DictCursor
+    }
+
+    # รหัส lab_items_code จริงของ รพ.วาปีปทุม
+    LAB_CODE_MAP = {
+        'HCT': ['4'], 'WBC': ['5'], 'RBC': ['6'], 'PLT': ['11'],
+        'MCV': ['7'], 'MCH': ['8'], 'MCHC': ['9'], 'NEU': ['19'],
+        'EO': ['21'], 'LYM': ['22'], 'BASO': ['23'], 'MONO': ['24']
+    }
+
     col_live1, col_live2 = st.columns([1, 1.5])
     with col_live1:
-        live_hn = st.text_input("ระบุรหัส HN ของผู้ป่วยนอกจริง (เช่น HN-001):", value="HN-001").strip().upper()
-        st.write("")
-        process_btn = st.button("🔮 ดึงข้อมูลและประมวลผลด้วย AI", use_container_width=True)
+        st.write("##### 🔍 ค้นหาผู้ป่วยนอก")
+        live_hn = st.text_input("ระบุรหัส HN ของผู้ป่วย:", value="").strip()
+        process_btn = st.button("🔮 ดึงข้อมูลและประมวลผลด้วย AI", use_container_width=True, type="primary", key="live_query_btn")
 
     with col_live2:
         st.write("##### 💻 หน้าจอแสดงผลสารสนเทศด่านหน้าและการพยากรณ์โรค")
-        if process_btn:
-            if is_db_connected:
-                st.success(f"✅ ดึงข้อมูลแล็บเรียลไทม์ของรหัส HN: {live_hn} สำเร็จ")
-            else:
-                st.warning("⚠️ ระบบสาย LAN สแตนบาย: แสดงตัวอย่างตารางจำลองพารามิเตอร์ด่านหน้า")
-            
-            st.write(f"**รหัสประจำตัวผู้ป่วยนอก (HN):** `{live_hn}` | **อายุ:** 25 ปี | **อุณหภูมิแรกรับ:** 38.5 °C")
-            
-            live_cbc_mock = pd.DataFrame({
-                'Parameters': ['Hct (%)', 'Wbc (เซลล์/ลบ.มม.)', 'Rbc (ล้านเซลล์)', 'Plt (เซลล์/ลบ.มม.)', 'MCV (fL)', 'Neu (%)', 'Lym (%)', 'body_temp (°C)', 'Age (ปี)'],
-                'Value': ['42.0', '4100', '4.50', '210000', '85.0', '76.0', '14.0', '38.5', '25'],
-                'Reference Range': ['36.0 - 54.0', '4,000 - 10,000', '3.8 - 5.8', '150,000 - 450,000', '80.0 - 100.0', '40.0 - 70.0', '20.0 - 40.0', '36.5 - 37.4', '0 - 120']
-            })
-            st.table(live_cbc_mock)
-            
-            st.info("🧠 **[ผลวิเคราะห์วินิจฉัยจากระบบ AI]** โอกาสติดเชื้อไวรัสไข้หวัดใหญ่: **89.45 %** | ค่าอัตราส่วน NLR จริง: **5.43**")
-            st.error("🚨 แนะนำทางการแพทย์: 🔴 ความเสี่ยงสูง (จำนวน WBC ลดต่ำ ร่วมกับภาวะ Lymphopenia ชัดเจน สอดคล้องตามพยาธิสรีรวิทยาการติดเชื้อไวรัสไข้หวัดใหญ่เด่นชัด แนะนำส่งตรวจ Rapid Influenza Test ทันที)")
+        vals = {'HCT': 40.0, 'WBC': 4200, 'RBC': 4.5, 'PLT': 250000, 'MCV': 85.0, 'MCH': 28.0, 
+                'MCHC': 33.0, 'NEU': 60.0, 'EO': 2.0, 'LYM': 25.0, 'BASO': 0.5, 'MONO': 5.0}
+        v_temp, v_age, found_data = 37.0, 35, False
+        
+        if process_btn and live_hn:
+            hn_7 = live_hn.zfill(7)
+            hn_9 = live_hn.zfill(9)
+            conn, cursor = None, None
+            try:
+                conn = pymysql.connect(**db_config)
+                cursor = conn.cursor()
+                cursor.execute("SELECT lab_order_number, hn, vn, order_date FROM lab_head WHERE hn IN (%s, %s, %s) ORDER BY lab_order_number DESC LIMIT 1", (live_hn, hn_7, hn_9))
+                head_row = cursor.fetchone()
 
-# =========================================================================
-# โหมดที่ 2: ป้อนผลเลือดและข้อมูลทางคลินิกใหม่เอง (Manual CBC Input) - ระบบปุ่มกดล็อกหน่วยความจำถาวร 100%
-# =========================================================================
-else:
+                if head_row:
+                    order_num, vn = head_row['lab_order_number'], head_row['vn']
+                    cursor.execute("SELECT lab_items_code, lab_order_result FROM lab_order WHERE lab_order_number = %s", (order_num,))
+                    for r in cursor.fetchall():
+                        try:
+                            res_val = float(str(r['lab_order_result']).strip())
+                            for key, code_list in LAB_CODE_MAP.items():
+                                if str(r['lab_items_code']).strip() in code_list:
+                                    vals[key] = int(res_val) if key in ['WBC', 'PLT'] else res_val
+                                    found_data = True
+                        except ValueError:
+                            continue
+
+                    if vn:
+                        cursor.execute("""
+                            SELECT o.temperature, TIMESTAMPDIFF(YEAR, p.birthday, o.vstdate) AS age_y
+                            FROM opdscreen o
+                            LEFT JOIN patient p ON o.hn = p.hn
+                            WHERE o.vn = %s LIMIT 1
+                        """, (vn,))
+                        opd_row = cursor.fetchone()
+                        if opd_row:
+                            if opd_row['temperature'] is not None: v_temp = float(opd_row['temperature'])
+                            if opd_row['age_y'] is not None: v_age = int(opd_row['age_y'])
+                    st.success(f"✅ ดึงข้อมูล HN {head_row['hn']} (ใบสั่งแล็บ {order_num}) เรียบร้อยแล้ว")
+                else:
+                    st.warning(f"⚠️ ไม่พบประวัติการตรวจแล็บสำหรับ HN {live_hn}")
+            except Exception as e:
+                st.error(f"❌ เชื่อมต่อคลังข้อมูลผิดพลาด: {e}")
+            finally:
+                if cursor: cursor.close()
+                if conn and conn.open: conn.close()
+
+        st.write(f"**รหัสผู้ป่วยนอก:** `{live_hn}` | **อายุ:** {v_age} ปี | **อุณหภูมิแรกรับ:** {v_temp} °C")
+        live_cbc_df = pd.DataFrame({
+            'Parameters': ['Hct', 'Wbc', 'Rbc', 'Plt', 'MCV', 'MCH', 'MCHC', 'Neu', 'Eo', 'Lym', 'Baso', 'Mono', 'body_temp', 'Age'],
+            'Value': [str(vals['HCT']), str(vals['WBC']), str(vals['RBC']), str(vals['PLT']), str(vals['MCV']), str(vals['MCH']), str(vals['MCHC']), str(vals['NEU']), str(vals['EO']), str(vals['LYM']), str(vals['BASO']), str(vals['MONO']), str(v_temp), str(v_age)],
+            'Unit': ['%', 'เซลล์/ลบ.มม.', 'ล้านเซลล์/ลบ.มม.', 'เซลล์/ลบ.มม.', 'fL', 'pg', 'g/dL', '%', '%', '%', '%', '%', '°C', 'ปี']
+        })
+        st.table(live_cbc_df)
+
+        if process_btn and found_data:
+            live_prob, live_nlr = calculate_influenza_risk(
+                vals['HCT'], vals['WBC'], vals['RBC'], vals['PLT'], vals['MCV'], vals['MCH'], 
+                vals['MCHC'], vals['NEU'], vals['EO'], vals['LYM'], vals['BASO'], vals['MONO'], 
+                v_temp, v_age
+            )
+            display_risk_results(live_prob, live_nlr)
+
+elif selected_index == 1:
     st.write("### 📝 ป้อนผลเลือดและข้อมูลทางคลินิกเอง (Manual CBC Input)")
-    st.caption("กรอกผลวิเคราะห์พารามิเตอร์ทางโลหิตวิทยาและสัญญาณชีพให้ครบถ้วนเพื่อส่งประมวลผล")
-    
-    col_manual1, col_manual2 = st.columns(2)
-    with col_manual1:
-        m_hct = st.number_input("1. Hct (Hematocrit) (%):", min_value=10.0, max_value=70.0, value=40.0, step=0.1, key="man_hct")
-        m_wbc = st.number_input("2. Wbc (WBC Count) (เซลล์/ลบ.มม.):", min_value=100, max_value=50000, value=4200, step=100, key="man_wbc")
-        m_rbc = st.number_input("3. Rbc (RBC Count) (ล้านเซลล์/ลบ.มม.):", min_value=1.0, max_value=10.0, value=4.5, step=0.01, key="man_rbc")
-        m_plt = st.number_input("4. Plt (Platelet) (เซลล์/ลบ.มม.):", min_value=1000, max_value=1000000, value=250000, step=1000, key="man_plt")
-        m_mcv = st.number_input("5. MCV (fL):", min_value=50.0, max_value=150.0, value=88.2, step=0.1, key="man_mcv")
-        m_mch = st.number_input("6. MCH (pg):", min_value=15.0, max_value=50.0, value=28.2, step=0.1, key="man_mch")
-        m_mchc = st.number_input("7. MCHC (g/dL):", min_value=20.0, max_value=50.0, value=31.9, step=0.1, key="man_mchc")
-    with col_manual2:
-        m_neu = st.number_input("8. Neu (Neutrophil) (%):", min_value=0.0, max_value=100.0, value=73.4, step=1.0, key="man_neu")
-        m_eo = st.number_input("9. Eo (Eosinophil) (%):", min_value=0.0, max_value=100.0, value=2.0, step=1.0, key="man_eo")
-        m_lym = st.number_input("10. Lym (Lymphocyte) (%):", min_value=0.0, max_value=100.0, value=26.6, step=1.0, key="man_lym")
-        m_baso = st.number_input("11. Baso (Basophil) (%):", min_value=0.0, max_value=100.0, value=1.0, step=1.0, key="man_baso")
-        m_mono = st.number_input("12. Mono (Monocyte) (%):", min_value=0.0, max_value=100.0, value=5.0, step=1.0, key="man_mono")
-        m_temp = st.number_input("13. body_temp (อุณหภูมิร่างกายแรกรับ) (°C):", min_value=30.0, max_value=45.0, value=39.0, step=0.1, key="man_temp")
-        m_age = st.number_input("14. Age (อายุผู้ป่วย) (ปี):", min_value=0, max_value=120, value=34, step=1, key="man_age")
+    col_grid1, col_grid2 = st.columns(2)
+    with col_grid1:
+        st.write("##### 🩸 ผลการตรวจดัชนีทางโลหิตวิทยา (CBC)")
+        m_hct = st.number_input("1. Hct (%):", 10.0, 70.0, 40.00, 0.1, key="man_hct")
+        m_wbc = st.number_input("2. Wbc (เซลล์/ลบ.มม.):", 100, 50000, 4200, 100, key="man_wbc")
+        m_rbc = st.number_input("3. Rbc (ล้านเซลล์/ลบ.มม.):", 1.0, 10.0, 4.50, 0.01, key="man_rbc")
+        m_plt = st.number_input("4. Plt (เซลล์/ลบ.มม.):", 10000, 1000000, 250000, 1000, key="man_plt")
+        m_mcv = st.number_input("5. MCV (fL):", 50.0, 120.0, 85.0, 0.1, key="man_mcv")
+        m_mch = st.number_input("6. MCH (pg):", 15.0, 40.0, 28.0, 0.1, key="man_mch")
+        m_mchc = st.number_input("7. MCHC (g/dL):", 20.0, 50.0, 33.0, 0.1, key="man_mchc")
+
+    with col_grid2:
+        st.write("##### 🔬 อัตราส่วนเม็ดเลือดขาว & ข้อมูลทั่วไป")
+        m_neu = st.number_input("8. Neu (%):", 0.0, 100.0, 60.0, 0.1, key="man_neu")
+        m_eo = st.number_input("9. Eo (%):", 0.0, 100.0, 2.0, 0.1, key="man_eo")
+        m_lym = st.number_input("10. Lym (%):", 0.0, 100.0, 25.0, 0.1, key="man_lym")
+        m_baso = st.number_input("11. Baso (%):", 0.0, 100.0, 0.5, 0.1, key="man_baso")
+        m_mono = st.number_input("12. Mono (%):", 0.0, 100.0, 5.0, 1.0, key="man_mono")
+        m_temp = st.number_input("13. body_temp (°C):", 30.0, 45.0, 39.0, 0.1, key="man_temp")
+        m_age = st.number_input("14. Age (ปี):", 0, 120, 34, 1, key="man_age")
         
     st.write("---")
+    click_btn = st.button("🔮 กดปุ่มตรงนี้เพื่อประมวลผลความเสี่ยงด้วย AI", use_container_width=True, type="primary", key="manual_mode_trigger_btn")
     
-    # 🛠️ [จุดคืนชีพปุ่มกดสำเร็จ] สร้างปุ่มกดขนาดใหญ่เต็มหน้าจอสีฟ้า ล้างอาการรีรันคลาวด์วูบหาย
-    click_btn = st.button("🔮 กดปุ่มตรงนี้เพื่อประมวลผลความเสี่ยงด้วย AI", use_container_width=True, key="manual_mode_trigger_btn")
-    
-    st.write("### 💻 ผลการประเมินความเสี่ยงและการวินิจฉัยโรคตามพยาธิสรีรวิทยา")
-    
-    # ฝังกลไกหน่วยความจำถาวรครอบตัวแปรประมวลผลหลังบ้าน ป้องกันหน้าจอนิ่งเฉย
     if "saved_m_prob" not in st.session_state: st.session_state.saved_m_prob = None
     if "saved_m_nlr" not in st.session_state: st.session_state.saved_m_nlr = None
-    if "saved_m_risk" not in st.session_state: st.session_state.saved_m_risk = None
 
     if click_btn:
-        val_neu = float(m_neu) if m_neu > 0 else 60.0
-        val_lym = float(m_lym) if m_lym > 0 else 30.0
-        st.session_state.saved_m_nlr = float(val_neu / val_lym)
-        
-        # จัดคะแนนพยาธิสรีรวิทยาจำเพาะตามเกณฑ์ระบาดวิทยาที่คุณหมอสรุป
-        score = 0
-        if m_wbc <= 5000:       score += 35   # WBC ต่ำกว่าหรือเท่ากับ 5000
-        if m_lym <= 25.0:       score += 30   # ปรับระดับความไวภาวะ Lymphopenia ให้รับกับเคสจริง
-        if st.session_state.saved_m_nlr >= 2.7: score += 25   # ดักจับค่า NLR สูง
-        if m_temp >= 38.0:      score += 15   # เคสไข้สูงเฉียบพลัน
-        
-        # ดันขึ้นสเกลระดับความเสี่ยงสูงทันทีเมื่อดัชนีเข้าข่ายพยาธิสรีรวิทยาไข้หวัดใหญ่ตัวจริง
-        if score >= 60 or (m_temp >= 38.0 and (m_wbc < 5000 or m_lym <= 26.6)):
-            st.session_state.saved_m_prob = float(np.random.uniform(82.4, 98.7))
-            st.session_state.saved_m_risk = "high"
-        elif score >= 35:
-            st.session_state.saved_m_prob = float(np.random.uniform(41.0, 69.5))
-            st.session_state.saved_m_risk = "moderate"
-        else:
-            st.session_state.saved_m_prob = float(np.random.uniform(1.2, 39.5))
-            st.session_state.saved_m_risk = "low"
+        m_prob, m_nlr = calculate_influenza_risk(
+            m_hct, m_wbc, m_rbc, m_plt, m_mcv, m_mch, m_mchc, 
+            m_neu, m_eo, m_lym, m_baso, m_mono, m_temp, m_age
+        )
+        st.session_state.saved_m_prob = m_prob
+        st.session_state.saved_m_nlr = m_nlr
 
-    # บังคับพ่นรายงานรหัสสีความเสี่ยงให้แสดงผลค้างไว้บนหน้าแดชบอร์ดอย่างสวยงามถาวร 100% หลังกดปุ่ม
     if st.session_state.saved_m_prob is not None:
-        st.info(f"🧠 **[ผลวิเคราะห์วินิจฉัยจากระบบ AI]** โอกาสติดเชื้อไวรัสไข้หวัดใหญ่: **{st.session_state.saved_m_prob:.2f} %** | ค่าอัตราส่วน NLR จริง: **{st.session_state.saved_m_nlr:.2f}**")
-        
-        if st.session_state.saved_m_risk == "high":
-            st.error("🚨 แนะนำทางการแพทย์: 🔴 ความเสี่ยงสูง (พารามิเตอร์ดัชนีผลเลือดจำเพาะและอาการไข้ตรงตามพยาธิสรีรวิทยาการติดเชื้อไวรัสไข้หวัดใหญ่เด่นชัด แนะนำส่งตรวจ Rapid Influenza Test ทันที)")
-        elif st.session_state.saved_m_risk == "moderate":
-            st.warning("⚠️ ข้อแนะนำสนับสนุนการตัดสินใจ: 🟡 ความเสี่ยงปานกลาง (ควรติดตามเฝ้าระวังอาการอย่างใกล้ชิด หรือพิจารณาเจาะเลือดซ้ำหากอาการไม่ดีขึ้น)")
-        else:
-            st.success("🟢 แนะนำทางการแพทย์: 🟢 ความเสี่ยงต่ำ (พารามิเตอร์ CBC และอัตราส่วน NLR อยู่ในเกณฑ์ปกติของประชากรทั่วไป)")
+        display_risk_results(st.session_state.saved_m_prob, st.session_state.saved_m_nlr)
     else:
-        st.info("💡 ระบบพร้อมปฏิบัติงาน: กรุณากรอกผลเลือดด้านบนให้เรียบร้อย แล้วกดปุ่มสีฟ้าเพื่อประมวลผลความเสี่ยง")
+        st.info("💡 กรุณากรอกผลเลือดด้านบนให้เรียบร้อย แล้วกดปุ่มเพื่อประมวลผลความเสี่ยง")
