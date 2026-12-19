@@ -2,3 +2,6 @@ streamlit
 pandas
 numpy
 pymysql
+joblib
+scikit-learn
+xgboost
