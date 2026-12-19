@@ -5,3 +5,4 @@ pymysql
 joblib
 scikit-learn
 xgboost
+openpyxl
